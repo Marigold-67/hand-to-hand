@@ -6,7 +6,9 @@ Required external dependency: Player Animation Library 1.1.6+mc.1.21.1, NeoForge
 
 Project: https://github.com/PlayerAnimationLibrary/PlayerAnimationLibrary
 
-License: MIT. PAL and its included libraries are not incorporated into this project's release JAR or source archive. Install the original dependency separately, retaining its own notices. This project's procedural animation and reference assets are original work.
+See the PAL copyright and MIT license text in `LICENSES/Player-Animation-Library-MIT.txt`. PAL and its included libraries are not incorporated into this project's release JAR or source archive. Install the original dependency separately, retaining its own notices. This project's procedural animation and reference assets are original work.
+
+The HandHolding project was reviewed as a reference. This release uses Hand in Hand’s own source and animation assets.
 
 ## Gradle wrapper
 

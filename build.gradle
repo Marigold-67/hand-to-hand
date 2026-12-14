@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 group = 'dev.marigold'
-version = '0.1.0-beta.1'
+version = '0.2.0-beta.1'
 base { archivesName = 'hand-in-hand-1.21.1' }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
 repositories {
@@ -46,4 +46,5 @@ if (project.hasProperty('smokeTest')) {
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.withType(AbstractArchiveTask).configureEach { preserveFileTimestamps = false; reproducibleFileOrder = true }
 test { useJUnitPlatform() }
-tasks.named('jar') { from('LICENSE'); manifest.attributes('Implementation-Version': project.version) }
+tasks.named('jar') { from('LICENSE', 'COPYRIGHT', 'THIRD-PARTY-NOTICES.md'); from('LICENSES') { into 'LICENSES' }; manifest.attributes('Implementation-Version': project.version) }
+

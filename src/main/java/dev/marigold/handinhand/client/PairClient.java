@@ -9,6 +9,8 @@ import java.util.*;
 public final class PairClient {
  private static final boolean TIMELINE=!Boolean.getBoolean("handinhand.legacyTimeline"),PRESENTATION=!Boolean.getBoolean("handinhand.legacyPresentation");
  private static final Map<UUID,Track> tracks=new HashMap<>();
+ private record NativeFrame(PairFrame frame,long received) {}
+ private static final Map<UUID,NativeFrame> nativeFrames=new HashMap<>();
  private static final double STEP_NANOS=50_000_000d;
  private static double clockOffset,oneWayTicks;private static boolean clockReady;
  private static long lastProbe;private static int intentTick=-1;
@@ -30,6 +32,14 @@ public final class PairClient {
  public static void receive(PairFrame p){
   var link=HandClient.LINKS.get(p.first());if(link==null||link.started()!=p.session()||!link.second().equals(p.second())||p.first().equals(p.second())||p.leader()<-1||p.leader()>1)return;
   if(!valid(p.a())||!valid(p.b())||link.firstRight()!=p.rightA()||link.secondRight()!=p.rightB())return;
+  if(p.nativeMovement()){
+   tracks.remove(p.first());
+   var local=Minecraft.getInstance().player;
+   if(local!=null&&(p.first().equals(local.getUUID())||p.second().equals(local.getUUID())))
+    nativeFrames.put(p.first(),new NativeFrame(p,System.nanoTime()));
+   return;
+  }
+  nativeFrames.remove(p.first());
   var track=tracks.computeIfAbsent(p.first(),k->new Track());var last=track.frames.peekLast();
   if(last!=null&&last.session()!=p.session()){track.frames.clear();track.playhead=Double.NEGATIVE_INFINITY;track.sampleTick=Integer.MIN_VALUE;track.jump.clear();Arrays.fill(track.yaw,Float.NaN);}
   last=track.frames.peekLast();if(last!=null&&p.tick()<=last.tick())return;
@@ -39,7 +49,33 @@ public final class PairClient {
  }
  private static boolean valid(PairFrame.Body b){return Double.isFinite(b.x()+b.y()+b.z()+b.dx()+b.dy()+b.dz()+b.bodyYaw())&&Math.abs(b.x())<3.2e7&&Math.abs(b.y())<3.2e7&&Math.abs(b.z())<3.2e7&&new Vec3(b.dx(),b.dy(),b.dz()).length()<8;}
  private static Track track(UUID id){var link=HandClient.LINKS.get(id);if(link==null||!HandInHand.MOVEMENT_TETHER.get())return null;var t=tracks.get(link.first());return t!=null&&System.nanoTime()-t.received<500_000_000L?t:null;}
- public static boolean hasFresh(UUID id){return track(id)!=null;}
+ private static boolean nativePair(Player player){
+  if(HandServer.nativeMovement(player))return true;
+  var link=HandClient.LINKS.get(player.getUUID());
+  if(link==null)return false;
+  var partner=player.level().getPlayerByUUID(link.other(player.getUUID()));
+  if(partner==null||!HandServer.nativeMovement(partner))return false;
+  var frame=latest(player.getUUID());
+  return frame==null||!frame.glideTow();
+ }
+ /** Align only the other pilot's render origin to the latest shared relative flight position. */
+ public static Vec3 glideRenderOffset(Player player,float partial){
+  var local=Minecraft.getInstance().player;
+  if(local==null||local==player||!player.isFallFlying())return Vec3.ZERO;
+  var link=HandClient.LINKS.get(player.getUUID());
+  if(link==null||!link.other(player.getUUID()).equals(local.getUUID()))return Vec3.ZERO;
+  var nativeFrame=nativeFrames.get(link.first());
+  var frame=local.isFallFlying()&&nativeFrame!=null&&System.nanoTime()-nativeFrame.received<300_000_000L
+   ?nativeFrame.frame:latest(local.getUUID());
+  if(frame==null||frame.session()!=link.started()||(!local.isFallFlying()&&!frame.glideTow()))return Vec3.ZERO;
+  var relative=position(body(frame,player.getUUID())).subtract(position(body(frame,local.getUUID())));
+  var desired=local.getPosition(partial).add(relative);
+  var offset=desired.subtract(player.getPosition(partial));
+  double distance=offset.length();
+  if(distance>3)offset=offset.scale(3/distance);
+  return player.level().noCollision(player,player.getBoundingBox().move(desired.subtract(player.position())))?offset:Vec3.ZERO;
+ }
+ public static boolean hasFresh(Player player){return !nativePair(player)&&track(player.getUUID())!=null;}
  private static PairFrame latest(UUID id){var t=track(id);return t==null?null:t.frames.peekLast();}
  private static PairFrame.Body body(PairFrame f,UUID id){return id.equals(f.first())?f.a():f.b();}
  public static boolean controlled(UUID id){var f=latest(id);return f!=null&&body(f,id).controlled();}
@@ -92,25 +128,38 @@ public final class PairClient {
  }
  public static Vec3 movement(LocalPlayer player,Vec3 own){
   var link=HandClient.LINKS.get(player.getUUID());if(link==null||!HandInHand.MOVEMENT_TETHER.get())return own;
+  if(player.isFallFlying()){
+   var partner=player.level().getPlayerByUUID(link.other(player.getUUID()));
+   if(partner==null||!partner.isFallFlying())return own;
+   // Cancel only the difference in Pehkui displacement. Each player keeps their flight direction.
+   double ownScale=ScaleSupport.motionScale(player),otherScale=ScaleSupport.motionScale(partner);
+   return ownScale>0&&otherScale>0?own.scale(Math.min(1,otherScale/ownScale)):own;
+  }
   var t=track(player.getUUID());var f=t==null?null:t.frames.peekLast();
+  boolean towing=f!=null&&f.glideTow()&&body(f,player.getUUID()).controlled();
+  if(!towing&&nativePair(player))return own;
   boolean directional=Math.abs(player.input.forwardImpulse)+Math.abs(player.input.leftImpulse)>.01;
-  boolean jumping=t!=null&&t.jump.update(player.tickCount,player.onGround(),player.input.jumping,own.y>.05,!f.grab()&&!player.getAbilities().flying);
+  boolean jumping=t!=null&&t.jump.update(player.tickCount,player.onGround(),player.input.jumping,own.y>.05,!towing&&!f.grab()&&!player.getAbilities().flying);
   if(t!=null)t.voluntary=jumping;
   boolean active=directional||player.input.jumping||jumping||player.getAbilities().flying&&player.input.shiftKeyDown;
   if(intentTick!=player.tickCount){intentTick=player.tickCount;net.neoforged.neoforge.network.PacketDistributor.sendToServer(new TetherIntent(link.other(player.getUUID()),link.started(),active,player.yBodyRot));}
   if(t==null)return safety(player,own);var state=body(f,player.getUUID());
-  if(active&&!f.grab())return safety(player,nativeSteering(player,own,t,f,jumping&&!directional));
+  if(active&&!f.grab()&&!towing)return safety(player,nativeSteering(player,own,t,f,jumping&&!directional));
   if(!state.controlled())return safety(player,own);
   var sampled=sample(t,player.getUUID());var horizontal=pace(t,player.getUUID());Vec3 error=position(sampled).subtract(player.position()),velocity=TIMELINE?new Vec3(horizontal.x,sampled.dy(),horizontal.z):horizontal;
   double motion=Math.max(.001,ScaleSupport.motionScale(player));
   boolean settled=TIMELINE?sampled.grounded()&&!sampled.flying():state.grounded()&&!state.flying();
   if(settled){error=error.multiply(1,0,1);velocity=velocity.multiply(1,0,1);}
-  double maximum=Math.min(.65*motion,Math.max(.14*motion,velocity.length()*1.4+.03*motion));
-  var step=HandTether.vector(FollowMotion.follow(HandTether.vector(error),HandTether.vector(velocity),maximum,.08*motion));
-  if(TIMELINE&&!settled){t.passiveFall=sampled.dy();step=new Vec3(step.x,Math.max(-.65*motion,Math.min(.65*motion,error.y)),step.z);}
+  double maximum=towing?Math.min(3.5,Math.max(.45,velocity.length()*1.4+.16))
+   :Math.min(.65*motion,Math.max(.14*motion,velocity.length()*1.4+.03*motion));
+  var step=HandTether.vector(FollowMotion.follow(HandTether.vector(error),HandTether.vector(velocity),maximum,(towing?.32:.08)*motion));
+  if(TIMELINE&&!settled){
+   t.passiveFall=sampled.dy();
+   if(!towing)step=new Vec3(step.x,Math.max(-.65*motion,Math.min(.65*motion,error.y)),step.z);
+  }
   if(settled){double fall=-.08*motion;if(TIMELINE){boolean supported=player.onGround()||!player.level().noCollision(player,player.getBoundingBox().move(0,-.04*motion,0).deflate(.001));if(supported)t.passiveFall=0;t.passiveFall=Math.max(-3.92*motion,(t.passiveFall-.08*motion)*.98);fall=t.passiveFall;}step=new Vec3(step.x,fall,step.z);}
   player.setDeltaMovement(Vec3.ZERO);if(state.flying())player.resetFallDistance();
-  return safety(player,step.scale(1/motion));
+  return towing?step.scale(1/motion):safety(player,step.scale(1/motion));
  }
  private static Vec3 safety(LocalPlayer p,Vec3 own){
   var link=HandClient.LINKS.get(p.getUUID());if(link==null)return own;var t=tracks.get(link.first());if(t==null||t.frames.isEmpty()||System.nanoTime()-t.received>2_000_000_000L)return own;
@@ -145,22 +194,22 @@ public final class PairClient {
     var sampled=sample(t,id);float yaw=sampled.bodyYaw();
     if(Float.isNaN(t.yaw[index]))t.yaw[index]=yaw;
     t.previousYaw[index]=t.yaw[index];t.yaw[index]+=Math.max(-9,Math.min(9,net.minecraft.util.Mth.wrapDegrees(yaw-t.yaw[index])));index++;
-    if(entity==mc.player)continue;
+    if(entity==mc.player||nativePair(entity))continue;
     Vec3 target=position(sampled).add(prediction),d=target.subtract(entity.position());
     if(mc.level.noCollision(entity,entity.getBoundingBox().move(d)))entity.setPos(target);entity.setOnGround(sampled.grounded());
    }
   }
  }
  public static void facing(Player player){
-  var t=track(player.getUUID());if(t==null)return;var f=t.frames.peekLast();if(!body(f,player.getUUID()).controlled())return;
-  var mc=Minecraft.getInstance();if(player==mc.player&&!f.grab()&&(Math.abs(mc.player.input.forwardImpulse)+Math.abs(mc.player.input.leftImpulse)>.01||mc.player.input.jumping))return;
+  var t=track(player.getUUID());if(t==null||nativePair(player))return;var f=t.frames.peekLast();if(!body(f,player.getUUID()).controlled())return;
+  var mc=Minecraft.getInstance();if(player==mc.player&&!f.grab()&&!f.glideTow()&&(Math.abs(mc.player.input.forwardImpulse)+Math.abs(mc.player.input.leftImpulse)>.01||mc.player.input.jumping))return;
   int i=player.getUUID().equals(f.first())?0:1;
   if(Float.isFinite(t.yaw[i])&&Float.isFinite(t.previousYaw[i])){player.yBodyRotO=t.previousYaw[i];player.yBodyRot=t.yaw[i];}
  }
- public static boolean ownsGait(Player player){return hasFresh(player.getUUID())&&(player!=Minecraft.getInstance().player||controlled(player.getUUID()));}
- public static boolean passiveView(LocalPlayer p){var t=track(p.getUUID());if(t==null)return false;var f=t.frames.peekLast();if(!body(f,p.getUUID()).controlled())return false;return f.grab()||!t.voluntary&&!p.input.jumping&&Math.abs(p.input.forwardImpulse)+Math.abs(p.input.leftImpulse)<.01;}
+ public static boolean ownsGait(Player player){return hasFresh(player)&&(player!=Minecraft.getInstance().player||controlled(player.getUUID()));}
+ public static boolean passiveView(LocalPlayer p){if(nativePair(p))return false;var t=track(p.getUUID());if(t==null)return false;var f=t.frames.peekLast();if(!body(f,p.getUUID()).controlled())return false;return f.grab()||f.glideTow()||!t.voluntary&&!p.input.jumping&&Math.abs(p.input.forwardImpulse)+Math.abs(p.input.leftImpulse)<.01;}
  public static float gaitResponse(){return Boolean.getBoolean("handinhand.legacyGait")?.4f:.3f;}
  public static float gait(UUID id){var t=track(id);if(t==null)return 0;var b=Boolean.getBoolean("handinhand.legacyGait")?body(t.frames.peekLast(),id):sample(t,id);var v=pace(t,id);return b.flying()?0:(float)Math.min(1,Math.hypot(v.x,v.z)*4)*(b.grounded()||Boolean.getBoolean("handinhand.legacyGait")?1:.8f);}
- public static void remove(UUID a,UUID b){tracks.remove(a);tracks.remove(b);HandContacts.remove(a);HandContacts.remove(b);}
- public static void clear(){tracks.clear();HandContacts.clear();clockReady=false;oneWayTicks=0;lastProbe=0;intentTick=-1;}
+ public static void remove(UUID a,UUID b){tracks.remove(a);tracks.remove(b);nativeFrames.remove(a);nativeFrames.remove(b);HandContacts.remove(a);HandContacts.remove(b);}
+ public static void clear(){tracks.clear();nativeFrames.clear();HandContacts.clear();clockReady=false;oneWayTicks=0;lastProbe=0;intentTick=-1;}
 }

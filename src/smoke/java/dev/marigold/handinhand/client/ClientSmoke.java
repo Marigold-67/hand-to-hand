@@ -96,9 +96,28 @@ public final class ClientSmoke {
         new org.joml.Matrix4f().rotationZYX(part.zRot,part.yRot,part.xRot).transformDirection(end);
         end.add(part.x/16,part.y/16,part.z/16);
         double yaw=Math.toRadians(yawDegrees),scale=ScaleSupport.modelScale(player,partial);
-        var pos=player.getPosition(partial);
-        modelEndpoints.put(player.getUUID(),new HandGeometry.V(pos.x+(end.x*Math.cos(yaw)+end.z*Math.sin(yaw))*scale,
-            pos.y+(1.501-end.y)*scale,pos.z+(end.x*Math.sin(yaw)-end.z*Math.cos(yaw))*scale));
+        var pos=player.getPosition(partial).add(PairClient.glideRenderOffset(player,partial));
+        double swim=player.getSwimAmount(partial);
+        double pitch=swim*Math.toRadians(-90-(player.isInWater()?player.getXRot():0));
+        boolean horizontal=swim>0&&player.isVisuallySwimming()&&!player.isFallFlying();
+        double bank=0;
+        if(player.isFallFlying()) {
+            double ticks=player.getFallFlyingTicks()+partial;
+            pitch=Math.min(1,ticks*ticks/100)*Math.toRadians(-90-player.getViewXRot(partial));
+            var velocity=player.getDeltaMovementLerped(partial);var view=player.getViewVector(partial);
+            if(velocity.horizontalDistanceSqr()>0&&view.horizontalDistanceSqr()>0)
+                bank=Math.atan2(velocity.x*view.z-velocity.z*view.x,velocity.x*view.x+velocity.z*view.z);
+        }
+        double down=player.isCrouching()?player.getScale()*-.125:0;
+        double y=(1.501-end.y)*scale-(horizontal?scale/.9375:0);
+        double z=end.z*scale+(horizontal?.3*scale/.9375:0);
+        double x=end.x*scale;
+        double sideways=x*Math.cos(bank)+z*Math.sin(bank);
+        double rotatedZ=-x*Math.sin(bank)+z*Math.cos(bank);
+        double up=y*Math.cos(pitch)-rotatedZ*Math.sin(pitch);
+        double back=y*Math.sin(pitch)+rotatedZ*Math.cos(pitch);
+        modelEndpoints.put(player.getUUID(),new HandGeometry.V(pos.x+sideways*Math.cos(yaw)+back*Math.sin(yaw),
+            pos.y+up+down,pos.z+sideways*Math.sin(yaw)-back*Math.cos(yaw)));
     }
     static volatile long graceProbeUntil;
     static volatile boolean graceProbeDone,graceProbePassed;

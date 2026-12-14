@@ -6,11 +6,11 @@ import java.util.*;
 final class HandContacts {
  private static final Map<UUID,Track> tracks=new HashMap<>();
  private static final class Track {long session;Object level;double frame=Double.NaN;V raw,result;final ContactFilter filter=new ContactFilter();}
- static V contact(HandClient.Link link,Object level,double frame,V a,double ra,V b,double rb){
+ static V contact(HandClient.Link link,Object level,double frame,V a,double ra,V b,double rb,V direction){
   var t=tracks.computeIfAbsent(link.first(),id->new Track());
   if(t.session!=link.started()||t.level!=level){t.session=link.started();t.level=level;t.frame=Double.NaN;t.filter.clear();}
   if(t.frame==frame)return t.result;
-  var raw=HandGeometry.contact(a,ra,b,rb);double elapsed=Double.isNaN(t.frame)?0:(frame-t.frame)/20;
+  var raw=HandGeometry.contact(a,ra,b,rb,direction);double elapsed=Double.isNaN(t.frame)?0:(frame-t.frame)/20;
   boolean reset=t.raw!=null&&raw!=null&&t.raw.sub(raw).length()>2*Math.max(ra,rb);
   // Filter in the moving pair's frame, so ordinary walking cannot drag the hands behind the bodies.
   var anchor=a.add(b).mul(.5);var preferred=t.filter.update(raw==null?null:raw.sub(anchor),elapsed,reset);

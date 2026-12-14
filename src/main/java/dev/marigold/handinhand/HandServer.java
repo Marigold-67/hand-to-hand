@@ -8,7 +8,11 @@ import net.minecraft.network.chat.*;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
+import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.entity.ai.attributes.*;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -45,17 +49,26 @@ public final class HandServer {
         var session=TETHERS.computeIfAbsent(p.server,k->new HashMap<>()).get(pair.first());
         if(session!=null)session.intent(p.getUUID(),now(p.server),message.moving(),message.bodyYaw());
     }
+    public static boolean pairedMovement(ServerPlayer a,Player b) {
+        if(!HandInHand.ENABLED.get()||!HandInHand.MOVEMENT_TETHER.get())return false;
+        var pair=state(a.server).pair(a.getUUID());
+        return pair!=null&&pair.other(a.getUUID()).equals(b.getUUID());
+    }
     public static HandTether controller(ServerPlayer p){
         var pair=state(p.server).pair(p.getUUID());return pair==null?null:TETHERS.computeIfAbsent(p.server,k->new HashMap<>()).get(pair.first());
     }
     public static boolean isControlled(ServerPlayer p){
-        if(!HandInHand.ENABLED.get()||!HandInHand.MOVEMENT_TETHER.get()||!compatible(p))return false;
-        var t=controller(p);return t!=null&&t.controlling(p,now(p.server));
+        if(!HandInHand.ENABLED.get()||!HandInHand.MOVEMENT_TETHER.get()||!compatible(p)||nativeMovement(p))return false;
+        var t=controller(p);
+        if(t==null||!t.controlling(p,now(p.server)))return false;
+        var pair=state(p.server).pair(p.getUUID());
+        var other=p.server.getPlayerList().getPlayer(pair.other(p.getUUID()));
+        return other!=null&&(!nativeMovement(other)||glideTow(pair,other,p));
     }
     public static boolean isLifted(ServerPlayer p){var t=controller(p);return isControlled(p)&&t.lifting(p,now(p.server));}
     public static net.minecraft.world.phys.Vec3 constrain(ServerPlayer p,net.minecraft.world.phys.Vec3 proposed){
         var pair=state(p.server).pair(p.getUUID());if(pair==null||!HandInHand.MOVEMENT_TETHER.get()||!compatible(p))return proposed;
-        var other=p.server.getPlayerList().getPlayer(pair.other(p.getUUID()));if(other==null||p.level()!=other.level())return proposed;
+        var other=p.server.getPlayerList().getPlayer(pair.other(p.getUUID()));if(other==null||p.level()!=other.level()||nativeMovement(p)||nativeMovement(other))return proposed;
         double size=HandTether.scale(p,other);if(!Double.isFinite(size)||size<=0)return proposed;
         var move=PairReach.move(HandTether.vector(p.position()),HandTether.vector(other.position()),HandTether.vector(proposed.subtract(p.position())),1.3*size,2*size,false);
         return p.position().add(HandTether.vector(move));
@@ -65,19 +78,38 @@ public final class HandServer {
     private static void notify(MinecraftServer s,ConsentLedger.Request r,String message) {
         tell(s.getPlayerList().getPlayer(r.sender()),message); tell(s.getPlayerList().getPlayer(r.recipient()),message);
     }
+    private static boolean seatedOrSwimming(Player p) {
+        return p.isPassenger()||p.isInWaterOrBubble()||p.hasPose(Pose.SWIMMING);
+    }
+    public static boolean nativeMovement(Player p) {
+        return seatedOrSwimming(p)||p.isFallFlying();
+    }
+    static boolean glideTow(ConsentLedger.Pair pair,Player lead,Player follower) {
+        return HandInHand.ALLOW_FLIGHT.get()&&HandInHand.MOVEMENT_TETHER.get()
+            &&lead.isFallFlying()&&!seatedOrSwimming(lead)&&!nativeMovement(follower)
+            &&!follower.getAbilities().flying&&!follower.getItemBySlot(EquipmentSlot.CHEST).canElytraFly(follower)
+            &&(!pair.grab()||lead.getUUID().equals(pair.first()));
+    }
+    public static boolean sameBoat(Player a, Player b) {
+        return a.getVehicle() instanceof Boat && a.getVehicle() == b.getVehicle();
+    }
     public static boolean compatible(ServerPlayer p) {
-        return p.isAlive() && !p.isSpectator() && !p.isPassenger() && !p.isSleeping() && !p.isFallFlying()
-            && (!p.getAbilities().flying||HandInHand.ALLOW_FLIGHT.get()) && (p.getPose()==Pose.STANDING||p.getPose()==Pose.CROUCHING) && !p.isInWaterOrBubble() && !p.isInLava();
+        var mount = p.getVehicle();
+        boolean swimming = p.hasPose(Pose.SWIMMING);
+        return p.isAlive() && !p.isSpectator() && !p.isSleeping() && !p.isInLava()
+            && (mount == null || mount instanceof Boat || mount instanceof AbstractMinecart)
+            && (!(p.getAbilities().flying||p.isFallFlying()) || HandInHand.ALLOW_FLIGHT.get())
+            && (p.hasPose(Pose.STANDING) || p.hasPose(Pose.CROUCHING) || swimming || p.isFallFlying());
     }
     private static void validate(ServerPlayer a,ServerPlayer b) { validate(a,b,false); }
     private static void validate(ServerPlayer a,ServerPlayer b,boolean grab) {
         if(!HandInHand.ENABLED.get()) throw new IllegalStateException("Hand holding is disabled on this server.");
         if(a==null||b==null) throw new IllegalStateException("That player is no longer online.");
         if(!grab&&b.getTags().contains(OPT_OUT)) throw new IllegalStateException("That player is not accepting requests.");
-        if(!compatible(a)||!compatible(b)) throw new IllegalStateException("Both players must be upright or sneaking, outside water, and out of vehicles.");
-        if(a.level()!=b.level()||a.distanceTo(b)>HandInHand.REQUEST_DISTANCE.get()||!a.hasLineOfSight(b))
-            throw new IllegalStateException("Stand close together with a clear line of sight first.");
-        if(!ScaleSupport.reachable(a,b)) throw new IllegalStateException("Your hands cannot reach from here. Move closer; very different sizes or non-uniform model scales may be unsupported.");
+        if(!compatible(a)||!compatible(b)) throw new IllegalStateException("Both players must be standing, sneaking, swimming, gliding, or riding a boat or minecart.");
+        if(a.level()!=b.level()||a.distanceTo(b)>HandInHand.REQUEST_DISTANCE.get()||(!sameBoat(a,b)&&!a.hasLineOfSight(b)))
+            throw new IllegalStateException("Get close together with a clear line of sight first.");
+        if(!ScaleSupport.reachable(a,b)&&!sameBoat(a,b)) throw new IllegalStateException("Your hands cannot reach from here. Move closer; very different sizes or non-uniform model scales may be unsupported.");
     }
     private static MutableComponent button(String label,String command,ChatFormatting color) {
         return Component.literal(label).withStyle(s->s.withColor(color).withBold(true)
@@ -90,7 +122,7 @@ public final class HandServer {
         tell(a,"Request sent to "+b.getGameProfile().getName()+".");
         b.sendSystemMessage(Component.literal("[Hand in Hand] ").withStyle(ChatFormatting.GOLD).append(a.getDisplayName())
             .append(Component.literal(" would like to hold your hand.").withStyle(ChatFormatting.GRAY)));
-        if(HandInHand.MOVEMENT_TETHER.get())tell(b,"While linked, either of you can lead a passive partner alongside you, including into the air while flying. You can release at any time with your hand-holding key or /handholding release.");
+        if(HandInHand.MOVEMENT_TETHER.get())tell(b,"While linked, either of you can lead a passive partner alongside you, including with upright flight or an Elytra. An Elytra pilot can carry a partner who is not gliding. You can release at any time with your hand-holding key or /handholding release.");
         b.sendSystemMessage(button("[Accept]","/handholding accept "+r.token(),ChatFormatting.GREEN).append("  ")
             .append(button("[Decline]","/handholding decline "+r.token(),ChatFormatting.RED)));
         a.sendSystemMessage(button("[Cancel]","/handholding cancel",ChatFormatting.YELLOW));
@@ -158,7 +190,7 @@ public final class HandServer {
     }
     public static void updateSpeed(ServerPlayer a,ServerPlayer b) {
         if(!HandInHand.ALLOW_SPRINTING.get()){a.setSprinting(false);b.setSprinting(false);}
-        if(HandInHand.MOVEMENT_TETHER.get()){clearSpeed(a);clearSpeed(b);return;}
+        if(HandInHand.MOVEMENT_TETHER.get()||nativeMovement(a)||nativeMovement(b)){clearSpeed(a);clearSpeed(b);return;}
         var aa=a.getAttribute(Attributes.MOVEMENT_SPEED);var bb=b.getAttribute(Attributes.MOVEMENT_SPEED);
         if(aa==null||bb==null)return;
         double av=naturalSpeed(aa),bv=naturalSpeed(bb),am=ScaleSupport.motionScale(a),bm=ScaleSupport.motionScale(b);
@@ -206,9 +238,18 @@ public final class HandServer {
             if(a.level()!=b.level()){release(a,"a player changed dimensions");continue;}
             if(pair.grab()&&!mayGrab(a)){release(a,"roleplay grabbing permission changed");continue;}
             boolean tether=HandInHand.MOVEMENT_TETHER.get();
-            boolean hard=a.distanceTo(b)>HandInHand.RELEASE_DISTANCE.get();
+            boolean tow=glideTow(pair,a,b)||glideTow(pair,b,a);
+            double flightMargin=tow?1.5:a.isFallFlying()&&b.isFallFlying()
+                ?Math.min(1.5,Math.max(a.getDeltaMovement().length(),b.getDeltaMovement().length())):0;
+            boolean hard=a.distanceTo(b)>HandInHand.RELEASE_DISTANCE.get()+flightMargin;
             var stability=STABILITY.computeIfAbsent(server,k->new HashMap<>()).computeIfAbsent(pair.first(),k->new LinkStability());
-            if(!tether&&stability.shouldRelease(!hard&&a.hasLineOfSight(b)&&ScaleSupport.reachable(a,b),hard,HandInHand.REACH_GRACE.get())){release(a,"you moved apart");continue;}
+            boolean nativePair=nativeMovement(a)||nativeMovement(b);
+            if(nativePair || !tether) {
+                boolean close=nativePair ? !hard : !hard && a.hasLineOfSight(b) && ScaleSupport.reachable(a,b);
+                if(stability.shouldRelease(close,hard&&!nativePair,HandInHand.REACH_GRACE.get())) {
+                    release(a,"you moved apart");continue;
+                }
+            } else stability.shouldRelease(true,false,0);
             if(a.isUsingItem()||b.isUsingItem()){release(a,"a player used an item");continue;}
             // Large teleports release even if the partner teleports to the same destination.
             if(!tether&&(a.position().distanceToSqr(new net.minecraft.world.phys.Vec3(a.xo,a.yo,a.zo))>4 || b.position().distanceToSqr(new net.minecraft.world.phys.Vec3(b.xo,b.yo,b.zo))>4)){release(a,"a player teleported");continue;}

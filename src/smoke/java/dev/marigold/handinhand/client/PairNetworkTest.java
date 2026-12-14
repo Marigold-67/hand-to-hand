@@ -46,6 +46,7 @@ public final class PairNetworkTest {
   try{var mc=Minecraft.getInstance();var pa=mc.level.players().stream().filter(p->p.getGameProfile().getName().equals("Pair_Alpha")).findFirst().orElse(null);var pb=mc.level.players().stream().filter(p->p.getGameProfile().getName().equals("Pair_Bravo")).findFirst().orElse(null);
    if(pa!=null&&pb!=null&&Objects.equals(seen.get(pa.getUUID()),renderFrame)&&Objects.equals(seen.get(pb.getUUID()),renderFrame)){
     var ea=ClientSmoke.modelEndpoints.get(pa.getUUID());var eb=ClientSmoke.modelEndpoints.get(pb.getUUID());
+    if(SurfaceNetwork.ENABLED&&HandClient.LINKS.containsKey(pa.getUUID())&&ea!=null&&eb!=null)SurfaceNetwork.rendered(pa,pb,ea,eb);
     if(ea!=null&&eb!=null)renderTrace.append(stage).append(',').append(step).append(',').append(ea.sub(eb).length()).append(',').append(pa.yBodyRot).append(',').append(pb.yBodyRot).append(',').append(legAngles.get(pa.getUUID())).append(',').append(legAngles.get(pb.getUUID())).append('\n');
     if(renderFrame%40==0)Files.writeString(SHARED.resolve(ROLE+"-render.csv"),renderTrace);
    }
@@ -60,8 +61,10 @@ public final class PairNetworkTest {
  static void resetPosition(ServerPlayer player,double x,double y,double z){player.setDeltaMovement(Vec3.ZERO);player.connection.teleport(x,y,z,0,0);}
  @SubscribeEvent public static void input(MovementInputUpdateEvent e){
   if(ROLE.isEmpty()||ROLE.equals("host")||dev.marigold.handinhand.GrabConfigFixture.ENABLED)return;
+  if(LifecycleNetwork.ENABLED)return;
   if(SmoothingNetwork.ENABLED){SmoothingNetwork.input(e);return;}if(TerrainNetwork.ENABLED){TerrainNetwork.input(e);return;}
   if(EnduranceNetwork.ENABLED){EnduranceNetwork.input(e);return;}
+  if(SurfaceNetwork.ENABLED){SurfaceNetwork.input(e);return;}
   if(MobilityNetwork.ENABLED){MobilityNetwork.input(e);return;}
   var mc=Minecraft.getInstance();boolean alpha=ROLE.equals("alpha");
   e.getInput().forwardImpulse=alpha&&(stage==2||stage==5||stage==63||stage==66)?1:alpha&&(stage==4||stage==64)?-1:!alpha&&(stage==6||stage==61||stage==62||stage==63||stage==64||stage==66)?1:!alpha&&stage>=9&&stage<=11?1:0;
@@ -80,7 +83,7 @@ public final class PairNetworkTest {
    if(Files.exists(SHARED.resolve("FAIL.txt"))||Files.exists(SHARED.resolve("DONE.txt"))){finish();return;}
    if(localTick>24000)throw new AssertionError("Pair test timed out at stage "+stage);
    if(boot==0&&mc.screen instanceof TitleScreen){
-    mc.getWindow().setTitle("Hand in Hand alpha.10 - "+ROLE+" TCP test");mc.options.hideGui=true;mc.options.pauseOnLostFocus=false;mc.options.onboardAccessibility=false;mc.options.renderDistance().set(ROLE.equals("host")?6:4);mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+    mc.getWindow().setTitle("Hand in Hand beta - "+ROLE+" TCP test");mc.options.hideGui=true;mc.options.pauseOnLostFocus=false;mc.options.onboardAccessibility=false;mc.options.renderDistance().set(ROLE.equals("host")?6:4);mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
     if(ROLE.equals("host")){
      boot=1;var settings=new LevelSettings("Hand in Hand TCP test",GameType.CREATIVE,false,Difficulty.PEACEFUL,true,new GameRules(),WorldDataConfiguration.DEFAULT);
      mc.createWorldOpenFlows().createFreshLevel("pair-"+System.currentTimeMillis(),settings,new WorldOptions(42,false,false),r->r.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions(),new TitleScreen());
@@ -98,6 +101,7 @@ public final class PairNetworkTest {
     write("PORT.txt",System.getProperty("handinhand.hostPort"));ready=true;
    }catch(Exception error){throw new RuntimeException(error);}});}
    if(task!=null&&task.isDone()){task.join();task=null;}
+   if(LifecycleNetwork.ENABLED)LifecycleNetwork.client(mc);
    if(mc.player==null||mc.level==null)return;
    if(Files.exists(SHARED.resolve("state.txt"))){var parts=Files.readString(SHARED.resolve("state.txt")).trim().split(" ");if(parts.length==3){int old=stage;stage=Integer.parseInt(parts[0]);step=Integer.parseInt(parts[1]);yaw=Float.parseFloat(parts[2]);if(old!=stage)keySent=false;}}
    var pa=mc.level.players().stream().filter(p->p.getGameProfile().getName().equals("Pair_Alpha")).findFirst().orElse(null);
@@ -112,7 +116,8 @@ public final class PairNetworkTest {
  @SubscribeEvent(priority=net.neoforged.bus.api.EventPriority.LOWEST) public static void server(ServerTickEvent.Post e){
   if(!ROLE.equals("host")||!ready||finished||dev.marigold.handinhand.GrabConfigFixture.ENABLED)return;
   try{
-   var server=e.getServer();if(SmoothingNetwork.ENABLED){SmoothingNetwork.server(server);return;}if(TerrainNetwork.ENABLED){TerrainNetwork.server(server);return;}if(EnduranceNetwork.ENABLED){EnduranceNetwork.server(server);return;}if(a==null)a=named(server,"Pair_Alpha");if(b==null)b=named(server,"Pair_Bravo");if(a==null||b==null)return;
+   var server=e.getServer();if(LifecycleNetwork.ENABLED){LifecycleNetwork.server(server);return;}if(SmoothingNetwork.ENABLED){SmoothingNetwork.server(server);return;}if(TerrainNetwork.ENABLED){TerrainNetwork.server(server);return;}if(EnduranceNetwork.ENABLED){EnduranceNetwork.server(server);return;}if(a==null)a=named(server,"Pair_Alpha");if(b==null)b=named(server,"Pair_Bravo");if(a==null||b==null)return;
+   if(SurfaceNetwork.ENABLED){SurfaceNetwork.server(server,a,b);return;}
    if(MobilityNetwork.ENABLED){MobilityNetwork.server(server,a,b);return;}
    phaseTick++;write("state.txt",phase+" "+phaseTick+" "+(phase==5?phaseTick*3:0));
    if(phase>=2&&phase<=6&&phaseTick>30){
@@ -169,5 +174,5 @@ public final class PairNetworkTest {
    }
   }catch(Throwable error){write("FAIL.txt","server: "+error);error.printStackTrace();}
  }
- static void finish(){if(SmoothingNetwork.ENABLED)SmoothingNetwork.flush();finished=true;try{if(!ROLE.equals("host"))Files.writeString(SHARED.resolve(ROLE+"-trace.csv"),trace);Files.writeString(SHARED.resolve(ROLE+"-render.csv"),renderTrace);}catch(Exception ignored){}Minecraft.getInstance().stop();}
+ static void finish(){if(SurfaceNetwork.ENABLED)SurfaceNetwork.flushRender();if(SmoothingNetwork.ENABLED)SmoothingNetwork.flush();finished=true;try{if(!ROLE.equals("host"))Files.writeString(SHARED.resolve(ROLE+"-trace.csv"),trace);Files.writeString(SHARED.resolve(ROLE+"-render.csv"),renderTrace);}catch(Exception ignored){}Minecraft.getInstance().stop();}
 }

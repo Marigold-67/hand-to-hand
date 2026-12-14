@@ -37,3 +37,14 @@ For alpha.9 terrain/range testing, use `latency_proxy.py PROXY_PORT HOST_PORT PA
 For just the cooperative/covered hill recheck, use `--terrain --terrain-directed`. Without `--scaled`, it verifies a normal-size pair under a three-block-high ceiling; the larger-pair fixture uses four-block clearance.
 
 Alpha.10 comparisons: use `--smoothing` on all three clients with latency_proxy.py and fresh run folders/ports. The fixture records first-person camera, physical positions, sample/ground states, actual rendered arms, hand gaps and measured RTTs. `--smoothing --smoothing-stairs --legacy-camera` isolates the new physical stair route with native camera. Diagnostic alternatives are `--legacy-timeline`, `--legacy-presentation`, `--legacy-pose`, and `--legacy-gait`. These properties affect presentation/following, not server authorization. `--grab-config` runs the OP/non-OP/prerequisite test; reuse only the isolated host game directory with PAIR_GAME_HOST and use `--grab-restart` for its second process. Never reuse DONE/FAIL folders or point this at a gameplay instance.
+
+
+Use `--surfaces` on all three launch commands for the alpha.11 checks. The independent participants run narrow stairs, slab runs, uphill walking and two- and three-block descents. The host checks a moving shared boat, adjacent moving minecarts, release after separation, starting a link underwater a land-water-land crossing, and linking during Elytra flight followed by landing. Use `--pehkui --scaled` for the 0.90/1.15 pair and `--emf` for the animation-pack configuration. Read SURFACE-RESULTS.txt and the server, client and renderer CSV files in the run folder.
+
+For the deliberately awkward follow-up checks, set `HANDINHAND_SURFACES_START=18` for all three clients and use `--surfaces --pehkui`. This starts with an existing link transferring to a boat rider and swimmer, then tests a one-sided rocket boost and a blocked descent which reopens while the extreme-size pair remains linked.
+
+Set `HANDINHAND_SURFACES_START=24` with `--surfaces` to test wingless Elytra towing. The ordinary H run includes a firework boost and landing. The G run checks the passenger's H release in midair with simulated TCP delay. Add `--pehkui --scaled --emf` for scaled models with animation packs.
+
+Set `HANDINHAND_SURFACES_START=28` with `--surfaces --pehkui --scaled` for the two-minute Elytra towing run. It records server and passenger-client movement over chunk boundaries and repeats firework boosts while the pilot turns. The loopback proxy switches between baseline and delay-burst profiles during one flight.
+
+Use `--lifecycle` on all three launch commands for consent, teleport, dimension, death and reconnect checks. For a separate pose run, add `--pose-compat --emf` to `--lifecycle` and stage the optional jars through `HANDINHAND_COMPAT_MODS`. This exercises Emotecraft playback and Sit seating. Set `HANDINHAND_NEOFORGE` to choose another supported installed loader.

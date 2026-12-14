@@ -21,7 +21,7 @@ public record LinkPayload(UUID first, UUID second, long started,float horizontal
         b->new LinkPayload(b.readUUID(),b.readUUID(),b.readLong(),b.readFloat(),b.readFloat(),b.readFloat(),b.readFloat(),b.readBoolean(),b.readBoolean(),b.readBoolean()));
     public Type<? extends CustomPacketPayload> type() {return TYPE;}
     public static void register(RegisterPayloadHandlersEvent e) {
-        var registrar=e.registrar("10");
+        var registrar=e.registrar("12");
         registrar.playToClient(TYPE,CODEC,(p,c)->receiver.accept(p));
         registrar.playToClient(PairFrame.TYPE,PairFrame.CODEC,(p,c)->PairFrame.receiver.accept(p));
         registrar.playBidirectional(ClockPayload.TYPE,ClockPayload.CODEC,(p,c)->{if(c.player() instanceof net.minecraft.server.level.ServerPlayer actor){if(p.tick()==-1)net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(actor,new ClockPayload(p.stamp(),actor.server.overworld().getGameTime()));}else ClockPayload.receiver.accept(p);});

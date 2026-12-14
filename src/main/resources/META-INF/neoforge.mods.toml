@@ -1,12 +1,14 @@
 modLoader="javafml"
 loaderVersion="[4,)"
 license="GPL-3.0-only"
+issueTrackerURL="https://github.com/Marigold-67/hand-to-hand/issues"
 [[mods]]
 modId="handinhand"
-version="0.1.0-beta.1"
+version="0.2.0-beta.1"
 displayName="Hand in Hand"
-authors="Marigold"
-description='''Consensual multiplayer hand holding, with live arm alignment and coordinated walking.'''
+displayURL="https://github.com/Marigold-67/hand-to-hand"
+authors="marigold-67"
+description='''Consensual multiplayer hand holding, with synchronized gestures, coordinated movement, and Elytra towing.'''
 [[dependencies.handinhand]]
 modId="neoforge"
 type="required"

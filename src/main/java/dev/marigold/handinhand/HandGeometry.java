@@ -12,15 +12,22 @@ public final class HandGeometry {
         public V unit() { return length() < 1e-9 ? new V(1,0,0) : mul(1/length()); }
     }
     public static V contact(V a, double ra, V b, double rb) {
+        return contact(a,ra,b,rb,new V(0,-1,0));
+    }
+    public static V contact(V a,double ra,V b,double rb,V direction) {
         V diff=b.sub(a); double d=diff.length();
         if (!Double.isFinite(d+ra+rb) || ra <= 0 || rb <= 0 || d < 1e-5 || d > ra+rb || d < Math.abs(ra-rb)) return null;
         V axis=diff.mul(1/d);
         double along=(ra*ra-rb*rb+d*d)/(2*d);
         double height=Math.sqrt(Math.max(0,ra*ra-along*along));
-        V down=new V(0,-1,0);
-        V radial=down.sub(axis.mul(down.dot(axis)));
-        if (radial.length()<1e-5) radial=new V(0,0,1).sub(axis.mul(axis.z));
+        V radial=direction.sub(axis.mul(direction.dot(axis)));
+        if(radial.length()<1e-5) radial=new V(0,-1,0).add(axis.mul(axis.y));
+        if(radial.length()<1e-5) radial=new V(0,0,1).sub(axis.mul(axis.z));
         return a.add(axis.mul(along)).add(radial.unit().mul(height));
+    }
+    public static V preferredGrip(double yawA,double yawB) {
+        double x=-Math.sin(yawA)-Math.sin(yawB), z=Math.cos(yawA)+Math.cos(yawB);
+        return new V(.52*x,-.85,.52*z);
     }
     /** Nearest point on the current intersection circle; preserves both rigid arm lengths. */
     public static V projectContact(V a,double ra,V b,double rb,V preferred){

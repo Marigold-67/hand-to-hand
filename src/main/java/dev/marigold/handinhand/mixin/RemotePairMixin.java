@@ -10,6 +10,6 @@ public abstract class RemotePairMixin {
  @Inject(method="lerpTo",at=@At("HEAD"),cancellable=true,remap=false)
  private void handinhandPair(double x,double y,double z,float yaw,float pitch,int steps,CallbackInfo ci){
   if(!((Object)this instanceof RemotePlayer p))return;
-  if(PairClient.hasFresh(p.getUUID())){p.setYRot(yaw);p.setXRot(pitch);ci.cancel();}
+  if(PairClient.hasFresh(p)){p.setYRot(yaw);p.setXRot(pitch);ci.cancel();}
  }
 }

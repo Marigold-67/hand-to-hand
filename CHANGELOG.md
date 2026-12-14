@@ -1,11 +1,23 @@
 # Changelog
 
-## 0.1.0-beta.1 — First public beta
+## 0.2.0-beta.1
 
-- Promote the alpha.10 gameplay implementation to beta without changing gameplay Java classes, animations, movement logic or network protocol 10.
-- Update mod version metadata, source build version and release documentation.
-- Retain consent-based chat requests, coordinated movement, and optional administrator-controlled roleplay grabbing.
-- Keep the GPLv3 license and third-party attribution. A separate beta-specific Minecraft regression test has not been performed.
+Changes since public beta 0.1.0-beta.1 include swimming, supported boats and minecarts, paired Elytra flight, and towing a wingless passenger. The ground follower handles narrower terrain and stepped descents. The shared contact point is raised and moved forward, with pose-space transforms for swimming and gliding. Optional roleplay grabs and ordinary chat-based consent remain separate.
+
+Tested release baseline is Minecraft 1.21.1 with Player Animation Library 1.1.6. Protocol 12 requires a coordinated client and server update from protocol 10. See the release testing report for tested environments and visual limits.
+## 0.1.0-alpha.12
+
+- An Elytra pilot can carry a wingless partner after normal consent or an authorized G grab. The passenger can release with H during flight and the pair can land still holding hands.
+- The pilot retains steering and firework control. The passenger follows through collision-checked server movement and gains no flight permission.
+- Update the client/server wire version to 12. Install matching JARs on both ends.
+
+## 0.1.0-alpha.11
+
+- Allow existing and newly requested handholds in boats, minecarts, water and Elytra flight, including horizontal swimming and gliding. Both players keep their controls. Two Pehkui-sized gliders match the slower scale's pace while steering independently.
+- Bring the shared wrist contact forward and up, with a pose-aware transform for swimming and gliding.
+- Let a passive partner use the leader's grounded route through narrow stairs, slab runs and hills. Keep a chosen uphill waypoint through its jump and allow two- and three-block descents to a confirmed landing level.
+- Suppress mutual pushes within an on-foot linked pair so a player feeding into a narrow route cannot shove their partner off it.
+- Update the client/server wire version to 11. Replace the mod on both ends.
 
 ## 0.1.0-alpha.10
 
@@ -108,3 +120,4 @@
 - Added automatic release and movement-modifier cleanup.
 - Added consent/geometry unit tests and an opt-in Minecraft integration fixture.
 - Deferred optional following, first-person hand posing, and full modpack/public-release validation.
+

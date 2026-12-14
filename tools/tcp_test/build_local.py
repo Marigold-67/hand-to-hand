@@ -22,8 +22,10 @@ def manifest(version):
     parent['id']=data['id'];return parent
 
 def classpath():
-    data=manifest('neoforge-21.1.250')
-    paths=[INSTALL/'libraries/net/neoforged/neoforge/21.1.250/neoforge-21.1.250-client.jar',INSTALL/'libraries/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar',INSTALL/'libraries/net/neoforged/neoforge/21.1.250/neoforge-21.1.250-universal.jar',PAL]
+    version=os.environ.get('HANDINHAND_NEOFORGE','21.1.268')
+    data=manifest('neoforge-'+version)
+    neo=INSTALL/f'libraries/net/neoforged/neoforge/{version}'
+    paths=[neo/f'neoforge-{version}-client.jar',INSTALL/'libraries/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar',neo/f'neoforge-{version}-universal.jar',PAL]
     for lib in data['libraries']:
         art=lib.get('downloads',{}).get('artifact',{})
         if 'path' in art:
@@ -62,7 +64,10 @@ def package(out,smoke=False):
                     name=f.relative_to(base).as_posix()
                     if smoke and name=='META-INF/neoforge.mods.toml':z.writestr(name,f.read_text()+'\n[[mixins]]\nconfig="handinhand-smoke.mixins.json"\n')
                     else:z.write(f,name)
-        if (PROJECT/'LICENSE').is_file():z.write(PROJECT/'LICENSE','LICENSE')
+        for name in ('LICENSE','COPYRIGHT','THIRD-PARTY-NOTICES.md'):
+            if (PROJECT/name).is_file():z.write(PROJECT/name,name)
+        for notice in sorted((PROJECT/'LICENSES').glob('*.txt')):
+            z.write(notice,'LICENSES/'+notice.name)
     print('BUILT',jar,flush=True)
     return jar
 
