@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.PriorityQueue;
 import java.util.TreeSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -31,13 +32,24 @@ public final class TerrainFollower {
     }
 
     public static boolean supported(Player player) {
-        return player.onGround() || !player.level().noCollision(player,
-            player.getBoundingBox().move(0, -.04, 0).deflate(.001));
+        AABB bounds=player.getBoundingBox();
+        var feet=new AABB(bounds.minX+.001,bounds.minY-.04,bounds.minZ+.001,
+            bounds.maxX-.001,bounds.minY+.001,bounds.maxZ-.001);
+        return player.level().getBlockCollisions(player,feet).iterator().hasNext();
+    }
+
+    public static double reachSlack(double aY,boolean aGrounded,double bY,boolean bGrounded) {
+        double rise=Math.abs(aY-bY);
+        if(rise<.25&&aGrounded==bGrounded)return 0;
+        // Account for a jump's horizontal travel and room to land on separate ledges.
+        return Math.min(1.65,.65+rise*.55);
     }
 
     private static boolean clear(Player player, Vec3 from, Vec3 to) {
         var box = player.getBoundingBox().move(from.subtract(player.position()));
-        return player.level().noCollision(player, box.expandTowards(to.subtract(from)).deflate(.001));
+        var movement=to.subtract(from);
+        var allowed=Entity.collideBoundingBox(player,movement,box.deflate(.001),player.level(),List.of());
+        return movement.distanceToSqr(allowed)<.001*.001;
     }
 
     private static Double surface(Player player, double x, double z, double y, boolean hopping, double drop) {
@@ -77,48 +89,58 @@ public final class TerrainFollower {
         return neighbor(player, start, move.x, move.z, hopping,drop);
     }
 
-    public Step step(Player player, Vec3 desired, Deque<Vec3> trail, double maximum) {
+    public Step step(Player player, Vec3 desired, Deque<Vec3> trail, double maximum, boolean followLeaderLanding) {
         var start = player.position();
         if (airborneTarget != null && !supported(player) && !player.isCrouching()) return new Step(airborneTarget, false);
         airborneTarget = null;
         boolean hopping = !player.isCrouching();
         double limit = Math.min(.50, Math.max(.25, maximum));
         double drop = hopping ? 1.01 : .60;
-        // Only commit to a deeper landing once the leader has stood on that level.
-        if(hopping&&!trail.isEmpty()) {
-            Vec3 ground=trail.getLast();
-            if(Math.abs(ground.y-desired.y)<.2&&ground.y<start.y-1)
-                drop=Math.min(3.01,start.y-ground.y+.01);
-        }
+        Vec3 ground=trail.peekLast();
+        // A lower landing is usable after the leader stands on it. Keep crouched ledge protection.
+        boolean lowerLanding=followLeaderLanding&&hopping&&ground!=null&&Math.abs(ground.y-desired.y)<.2
+            &&start.y-ground.y>.20&&start.y-ground.y<=4;
+        if(lowerLanding)drop=Math.max(drop,start.y-ground.y+.01);
         var direct = toward(player, start, desired, limit, hopping,drop);
         boolean belowSide = desired.y > start.y + player.maxUpStep() + .10;
-        if (!belowSide && desired.subtract(start).horizontalDistance() < .025) {
+        // Offset cliff edges can leave the side slot directly beside the leader but one floor up.
+        boolean needsLandingRoute=lowerLanding&&(direct==null||direct.y>start.y-.12);
+        if (!belowSide && !needsLandingRoute && desired.subtract(start).horizontalDistance() < .025) {
             path = List.of();cooldown = 0;
             return new Step(start,false);
         }
-        if (direct != null && (!belowSide || direct.y > start.y + .05)) {
+        if (direct != null && !needsLandingRoute && (!belowSide || direct.y > start.y + .05)) {
             path = List.of();cooldown = 0;
             return result(player, start, direct);
+        }
+        // Once beside a blocked side slot on the same landing, stop at the trail.
+        // Otherwise alternating between recent breadcrumbs produces a visible back-and-forth step.
+        if(!belowSide&&!needsLandingRoute&&ground!=null&&Math.abs(start.y-ground.y)<.12
+            &&start.subtract(ground).horizontalDistance()<=Math.max(.55,player.getBbWidth()*.9)){
+            path=List.of();
+            cooldown=0;
+            return new Step(start,false);
         }
 
         // A narrow or stepped path can put the side-by-side slot in a wall or over a drop.
         // Look for progress along the leader's grounded route before settling for the side slot.
         var points = new ArrayList<>(trail);
         Collections.reverse(points);
-        Vec3 routeGoal = desired;
+        Vec3 routeGoal = needsLandingRoute ? ground : desired;
         for (var point : points) {
             double gap = point.subtract(start).horizontalDistance();
-            if (gap < .32 || gap > 3.5 || point.y-start.y > 1.6 || start.y-point.y > drop) continue;
-            if (belowSide && point.y < start.y - .05) continue;
+            if (gap < .12 || gap > 3.5 || point.y-start.y > 2.1 || start.y-point.y > drop) continue;
+            if (belowSide && point.y < start.y + .05) continue;
+            if (needsLandingRoute && point.y > start.y - .12) continue;
             if (routeGoal == desired) routeGoal = point;
             var via = toward(player, start, point, limit, hopping,drop);
-            if (via != null && (via.y >= start.y - .05 || drop > 1.01 && via.y >= point.y - .05)) {
+            if (via != null && (via.y >= start.y - .05 || lowerLanding && via.y >= point.y - .05)) {
                 path = List.of();cooldown = 0;
                 return result(player, start, via);
             }
         }
-        if (direct != null && routeGoal == desired) return result(player, start, direct);
-        if (routeGoal.subtract(start).horizontalDistance() < .025) return new Step(start,false);
+        if (direct != null && routeGoal == desired && !belowSide) return result(player, start, direct);
+        if (!needsLandingRoute && routeGoal.subtract(start).horizontalDistance() < .025) return new Step(start,false);
 
         if (cooldown-- <= 0 || goal.distanceToSqr(routeGoal) > .65*.65) {
             goal = routeGoal;
@@ -136,7 +158,7 @@ public final class TerrainFollower {
 
     private Step result(Player player, Vec3 start, Vec3 target) {
         boolean hop = target.y > start.y + player.maxUpStep() + .01;
-        if (hop && supported(player)) airborneTarget = target;
+        if ((hop||target.y<start.y-.20) && supported(player) && !player.isCrouching()) airborneTarget = target;
         return new Step(target, hop);
     }
 

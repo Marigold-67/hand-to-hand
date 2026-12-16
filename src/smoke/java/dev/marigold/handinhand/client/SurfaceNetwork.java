@@ -38,25 +38,25 @@ final class SurfaceNetwork {
     private static Boat boat;
     private static Minecart cartA,cartB;
 
-    private static void pass(String value) {
+    static void pass(String value) {
         RESULTS.append("PASS: ").append(value).append('\n');
         PairNetworkTest.write("SURFACE-RESULTS.txt",RESULTS.toString());
     }
-    private static void next() {
+    static void next() {
         PairNetworkTest.write("SURFACE-TRACE.csv",TRACE.toString());
         phase++;tick=0;maxA=0;maxB=0;maxGap=0;wasControlled=false;
     }
-    private static void link(ServerPlayer a,ServerPlayer b,boolean forced) {
+    static void link(ServerPlayer a,ServerPlayer b,boolean forced) {
         if(forced) HandServer.grab(a,b);
         else HandServer.accept(b,HandServer.ask(a,b).token());
         firstRight=HandServer.heldSide(a);secondRight=HandServer.heldSide(b);
     }
-    private static boolean linked(ServerPlayer a) {return HandServer.state(a.server).pair(a.getUUID())!=null;}
-    private static void live(ServerPlayer a,ServerPlayer b) {
+    static boolean linked(ServerPlayer a) {return HandServer.state(a.server).pair(a.getUUID())!=null;}
+    static void live(ServerPlayer a,ServerPlayer b) {
         PairNetworkTest.check(linked(a),"Link dropped in surface phase "+phase+" at "+tick+" "+a.position()+" / "+b.position());
         PairNetworkTest.check(HandServer.heldSide(a)==firstRight&&HandServer.heldSide(b)==secondRight,"Grip switched mid-link");
     }
-    private static void start(ServerPlayer a,ServerPlayer b,double ax,double bx,double y,double z) {
+    static void start(ServerPlayer a,ServerPlayer b,double ax,double bx,double y,double z) {
         if(linked(a))HandServer.release(a,"");
         PairNetworkTest.resetPosition(a,ax,y,z);
         PairNetworkTest.resetPosition(b,bx,y,z);
@@ -102,6 +102,7 @@ final class SurfaceNetwork {
         int part=PairNetworkTest.stage, time=PairNetworkTest.step;
         input.forwardImpulse=0;input.leftImpulse=0;input.jumping=false;input.shiftKeyDown=false;
         mc.player.setYRot(0);mc.player.setXRot(0);mc.player.setSprinting(false);
+        if(part>=30){ServerReportNetwork.input(event,part,time,alpha);return;}
         if(part>=1&&part<=6&&part%2==1&&alpha&&time>15&&time<270) {
             input.forwardImpulse=1;
             if(mc.player.onGround()&&!mc.level.noCollision(mc.player,mc.player.getBoundingBox().move(0,0,.32))) {
@@ -136,8 +137,7 @@ final class SurfaceNetwork {
             net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM.getOrCreate(org.lwjgl.glfw.GLFW.GLFW_KEY_H));
             PairNetworkTest.keySent=true;
         }
-        if(part==19&&time>38&&alpha){input.up=time<65;input.forwardImpulse=input.up?1:0;}
-        if(part==19&&!alpha&&time>43&&time<76){input.forwardImpulse=1;input.jumping=true;}
+        if(part==19&&time>38&&alpha){input.up=time<75;input.forwardImpulse=input.up?1:0;}
         if(part==23&&alpha&&time>15&&time<190)input.forwardImpulse=1;
         if(part==11&&time>105&&time<235) {
             input.forwardImpulse=1;input.jumping=mc.player.isInWater();
@@ -156,7 +156,7 @@ final class SurfaceNetwork {
     static void server(MinecraftServer server,ServerPlayer a,ServerPlayer b) throws Exception {
         tick++;
         PairNetworkTest.write("state.txt",phase+" "+tick+" 0");
-        boolean delayed=phase==5||phase==27||phase==29&&(tick>=450&&tick<790||tick>=1450&&tick<1760);
+        boolean delayed=phase==5||phase==27||phase==45||phase==49||phase==29&&(tick>=450&&tick<790||tick>=1450&&tick<1760);
         PairNetworkTest.write("NETWORK.json",delayed
             ?"{\"name\":\"surface delayed\",\"one_way_ms\":115,\"jitter_ms\":[0,15,-12]}"
             :"{\"name\":\"surface baseline\",\"one_way_ms\":20,\"jitter_ms\":[0]}");
@@ -166,6 +166,7 @@ final class SurfaceNetwork {
              .append(b.getX()).append(',').append(b.getY()).append(',').append(b.getZ()).append(',')
              .append(linked(a)).append(',').append(controlled).append('\n');
         if(tick%20==0)PairNetworkTest.write("SURFACE-TRACE.csv",TRACE.toString());
+        if(phase>=30){ServerReportNetwork.server(a,b,phase,tick);return;}
         if(phase<=5&&phase%2==0) {
             if(tick==1) {
                 a.setGameMode(GameType.SURVIVAL);b.setGameMode(GameType.SURVIVAL);
@@ -234,10 +235,16 @@ final class SurfaceNetwork {
                 }
             }
             case 9 -> {
+                if(tick==1){
+                    // Give the towed cart an actual dead end independent of the leading cart's route.
+                    int end=(int)Math.floor(cartB.getZ())+2;
+                    server.overworld().setBlockAndUpdate(new BlockPos(0,80,end),Blocks.STONE.defaultBlockState());
+                }
                 if(tick<40)cartA.setDeltaMovement(0,0,.30);
+                maxGap=Math.max(maxGap,a.distanceTo(b));
                 if(tick<70)return;
-                PairNetworkTest.check(!linked(a),"Separated minecarts retained infinite reach");
-                pass("Riders release automatically after remaining out of range");
+                PairNetworkTest.check(!linked(a)&&maxGap>HandInHand.RELEASE_DISTANCE.get(),"A cart blocked at a dead end must separate safely");
+                pass("Riders release automatically when one track ends and its partner's cart continues");
                 a.stopRiding();b.stopRiding();cartA.discard();cartB.discard();
                 start(a,b,-.45,.45,78.05,3);
                 a.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING,600));b.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING,600));
@@ -326,15 +333,12 @@ final class SurfaceNetwork {
                 }
                 if(tick==35)maxA=boat.getZ();
                 bothSwimming|=b.isInWater();
-                PairNetworkTest.check(a.getVehicle()==boat&&!controlled,"Mixed boat/swimmer lost its native controls");
-                if(tick<=53)live(a,b);
-                if(tick==53) {
-                    PairNetworkTest.check(bothSwimming&&boat.getZ()>maxA+.25&&b.getZ()>4.2,"Boat and swimmer should both move");
-                    pass("A .65x boat rider and a 1.50x swimmer keep a mixed-mode grip while moving within reach");
-                }
+                wasControlled|=controlled;
+                PairNetworkTest.check(a.getVehicle()==boat,"Mixed boat/swimmer lost its native seat");
+                live(a,b);
                 if(tick>=74){
-                    PairNetworkTest.check(!linked(a)&&a.distanceTo(b)>HandInHand.RELEASE_DISTANCE.get(),"A rider outrunning a swimmer should release after separation");
-                    pass("A boat outrunning its swimmer releases the grip after sustained separation");
+                    PairNetworkTest.check(bothSwimming&&wasControlled&&boat.getZ()>maxA+.6&&b.getZ()>4.5,"Boat must tow the passive swimmer");
+                    pass("A .65x boat rider tows a passive 1.50x swimmer while staying linked");
                     a.stopRiding();boat.discard();next();
                 }
             }

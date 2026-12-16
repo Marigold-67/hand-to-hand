@@ -58,19 +58,25 @@ public final class HandServer {
         var pair=state(p.server).pair(p.getUUID());return pair==null?null:TETHERS.computeIfAbsent(p.server,k->new HashMap<>()).get(pair.first());
     }
     public static boolean isControlled(ServerPlayer p){
-        if(!HandInHand.ENABLED.get()||!HandInHand.MOVEMENT_TETHER.get()||!compatible(p)||nativeMovement(p))return false;
+        if(!HandInHand.ENABLED.get()||!HandInHand.MOVEMENT_TETHER.get()||!compatible(p)||p.isPassenger()||p.isFallFlying())return false;
         var t=controller(p);
         if(t==null||!t.controlling(p,now(p.server)))return false;
         var pair=state(p.server).pair(p.getUUID());
         var other=p.server.getPlayerList().getPlayer(pair.other(p.getUUID()));
-        return other!=null&&(!nativeMovement(other)||glideTow(pair,other,p));
+        return other!=null&&(other.isPassenger()||!nativeMovement(p)&&(!nativeMovement(other)||glideTow(pair,other,p)));
+    }
+    public static boolean ownsVehicleMovement(ServerPlayer p){
+        if(!HandInHand.ENABLED.get()||!HandInHand.MOVEMENT_TETHER.get())return false;
+        var tether=controller(p);
+        return tether!=null&&tether.controllingBoat(p,now(p.server));
     }
     public static boolean isLifted(ServerPlayer p){var t=controller(p);return isControlled(p)&&t.lifting(p,now(p.server));}
     public static net.minecraft.world.phys.Vec3 constrain(ServerPlayer p,net.minecraft.world.phys.Vec3 proposed){
         var pair=state(p.server).pair(p.getUUID());if(pair==null||!HandInHand.MOVEMENT_TETHER.get()||!compatible(p))return proposed;
         var other=p.server.getPlayerList().getPlayer(pair.other(p.getUUID()));if(other==null||p.level()!=other.level()||nativeMovement(p)||nativeMovement(other))return proposed;
         double size=HandTether.scale(p,other);if(!Double.isFinite(size)||size<=0)return proposed;
-        var move=PairReach.move(HandTether.vector(p.position()),HandTether.vector(other.position()),HandTether.vector(proposed.subtract(p.position())),1.3*size,2*size,false);
+        double slack=TerrainFollower.reachSlack(proposed.y,p.onGround(),other.getY(),other.onGround());
+        var move=PairReach.move(HandTether.vector(p.position()),HandTether.vector(other.position()),HandTether.vector(proposed.subtract(p.position())),1.3*size+slack,2*size+slack,false);
         return p.position().add(HandTether.vector(move));
     }
     private static long now(MinecraftServer s) {return s.overworld().getGameTime();}
@@ -239,25 +245,31 @@ public final class HandServer {
             if(pair.grab()&&!mayGrab(a)){release(a,"roleplay grabbing permission changed");continue;}
             boolean tether=HandInHand.MOVEMENT_TETHER.get();
             boolean tow=glideTow(pair,a,b)||glideTow(pair,b,a);
-            double flightMargin=tow?1.5:a.isFallFlying()&&b.isFallFlying()
+            double flightMargin=a.isFallFlying()&&b.isFallFlying()
                 ?Math.min(1.5,Math.max(a.getDeltaMovement().length(),b.getDeltaMovement().length())):0;
-            boolean hard=a.distanceTo(b)>HandInHand.RELEASE_DISTANCE.get()+flightMargin;
-            var stability=STABILITY.computeIfAbsent(server,k->new HashMap<>()).computeIfAbsent(pair.first(),k->new LinkStability());
+            if(a.isUsingItem()||b.isUsingItem()){release(a,"a player used an item");continue;}
+            // Large teleports release even if the partner teleports to the same destination.
+            if(!tether&&(a.position().distanceToSqr(new net.minecraft.world.phys.Vec3(a.xo,a.yo,a.zo))>4 || b.position().distanceToSqr(new net.minecraft.world.phys.Vec3(b.xo,b.yo,b.zo))>4)){release(a,"a player teleported");continue;}
+            var session=TETHERS.computeIfAbsent(server,k->new HashMap<>()).computeIfAbsent(pair.first(),k->new HandTether(a,b));
+            if(tether&&!session.tick(pair,a,b)){
+                release(a,"a player teleported or changed scale incompatibly");continue;
+            }
+            // Block callbacks can release either actor while the tether is moving them.
+            if(ledger.pair(pair.first())!=pair)continue;
             boolean nativePair=nativeMovement(a)||nativeMovement(b);
-            if(nativePair || !tether) {
-                boolean close=nativePair ? !hard : !hard && a.hasLineOfSight(b) && ScaleSupport.reachable(a,b);
+            var stability=STABILITY.computeIfAbsent(server,k->new HashMap<>()).computeIfAbsent(pair.first(),k->new LinkStability());
+            if(nativePair||!tether) {
+                double spacing=tether&&(tow||a.isPassenger()||b.isPassenger())?HandInHand.TETHER_LENGTH.get()*HandTether.scale(a,b):0;
+                if(tether&&VehicleFollower.canTow(a,b))spacing=VehicleFollower.spacing(a,b,spacing);
+                double limit=Math.max(HandInHand.RELEASE_DISTANCE.get(),spacing+.65)+(tow?2:flightMargin);
+                boolean hard=a.distanceTo(b)>limit;
+                boolean close=!hard&&(nativePair||a.hasLineOfSight(b)&&ScaleSupport.reachable(a,b));
                 if(stability.shouldRelease(close,hard&&!nativePair,HandInHand.REACH_GRACE.get())) {
                     release(a,"you moved apart");continue;
                 }
             } else stability.shouldRelease(true,false,0);
-            if(a.isUsingItem()||b.isUsingItem()){release(a,"a player used an item");continue;}
-            // Large teleports release even if the partner teleports to the same destination.
-            if(!tether&&(a.position().distanceToSqr(new net.minecraft.world.phys.Vec3(a.xo,a.yo,a.zo))>4 || b.position().distanceToSqr(new net.minecraft.world.phys.Vec3(b.xo,b.yo,b.zo))>4)){release(a,"a player teleported");continue;}
-            if(tether&&!TETHERS.computeIfAbsent(server,k->new HashMap<>()).computeIfAbsent(pair.first(),k->new HandTether(a,b)).tick(pair,a,b)){
-                release(a,"a player teleported or changed scale incompatibly");continue;
-            }
             updateSpeed(a,b);
-            syncFlight(pair,a,b,TETHERS.get(server).get(pair.first()).consumeGripChange());
+            syncFlight(pair,a,b,session.consumeGripChange());
         }
     }
     @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent e) {

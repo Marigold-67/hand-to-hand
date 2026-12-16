@@ -3,6 +3,7 @@ import dev.marigold.handinhand.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.phys.Vec3;
 import java.util.*;
 /** Buffered shared history, gentle physical reconciliation, and cooperative native steering. */
@@ -50,12 +51,13 @@ public final class PairClient {
  private static boolean valid(PairFrame.Body b){return Double.isFinite(b.x()+b.y()+b.z()+b.dx()+b.dy()+b.dz()+b.bodyYaw())&&Math.abs(b.x())<3.2e7&&Math.abs(b.y())<3.2e7&&Math.abs(b.z())<3.2e7&&new Vec3(b.dx(),b.dy(),b.dz()).length()<8;}
  private static Track track(UUID id){var link=HandClient.LINKS.get(id);if(link==null||!HandInHand.MOVEMENT_TETHER.get())return null;var t=tracks.get(link.first());return t!=null&&System.nanoTime()-t.received<500_000_000L?t:null;}
  private static boolean nativePair(Player player){
-  if(HandServer.nativeMovement(player))return true;
   var link=HandClient.LINKS.get(player.getUUID());
-  if(link==null)return false;
+  if(link==null||player.isPassenger()||player.isFallFlying())return HandServer.nativeMovement(player);
   var partner=player.level().getPlayerByUUID(link.other(player.getUUID()));
-  if(partner==null||!HandServer.nativeMovement(partner))return false;
   var frame=latest(player.getUUID());
+  if(partner!=null&&partner.isPassenger()&&frame!=null&&body(frame,player.getUUID()).controlled())return false;
+  if(HandServer.nativeMovement(player))return true;
+  if(partner==null||!HandServer.nativeMovement(partner))return false;
   return frame==null||!frame.glideTow();
  }
  /** Align only the other pilot's render origin to the latest shared relative flight position. */
@@ -79,6 +81,20 @@ public final class PairClient {
  private static PairFrame latest(UUID id){var t=track(id);return t==null?null:t.frames.peekLast();}
  private static PairFrame.Body body(PairFrame f,UUID id){return id.equals(f.first())?f.a():f.b();}
  public static boolean controlled(UUID id){var f=latest(id);return f!=null&&body(f,id).controlled();}
+ public static Vec3 paceForMinecart(LocalPlayer player,Vec3 movement,double scale){
+  var link=HandClient.LINKS.get(player.getUUID());
+  if(link==null||!HandInHand.MOVEMENT_TETHER.get())return movement;
+  var nativeFrame=nativeFrames.get(link.first());
+  if(nativeFrame==null||System.nanoTime()-nativeFrame.received>500_000_000L)return movement;
+  var frame=nativeFrame.frame;
+  if(frame.leader()!=(player.getUUID().equals(frame.first())?0:1))return movement;
+  var other=player.level().getPlayerByUUID(link.other(player.getUUID()));
+  if(other==null||!(other.getVehicle() instanceof AbstractMinecart cart))return movement;
+  double speed=movement.horizontalDistance();
+  double limit=cart.getMaxSpeedWithRail()*.95/Math.max(.001,scale);
+  if(speed<=limit||limit<=0)return movement;
+  return movement.multiply(limit/speed,1,limit/speed);
+ }
  private static PairFrame.Body mix(PairFrame.Body a,PairFrame.Body b,double t){
   return new PairFrame.Body(a.x()+(b.x()-a.x())*t,a.y()+(b.y()-a.y())*t,a.z()+(b.z()-a.z())*t,
    b.dx(),b.dy(),b.dz(),(float)(a.bodyYaw()+Math.toDegrees(Formation.difference(Math.toRadians(b.bodyYaw()),Math.toRadians(a.bodyYaw())))*t),b.controlled(),b.grounded(),b.flying());
@@ -137,12 +153,12 @@ public final class PairClient {
   }
   var t=track(player.getUUID());var f=t==null?null:t.frames.peekLast();
   boolean towing=f!=null&&f.glideTow()&&body(f,player.getUUID()).controlled();
-  if(!towing&&nativePair(player))return own;
+  if(!towing&&nativePair(player))return paceForMinecart(player,own,ScaleSupport.motionScale(player));
   boolean directional=Math.abs(player.input.forwardImpulse)+Math.abs(player.input.leftImpulse)>.01;
   boolean jumping=t!=null&&t.jump.update(player.tickCount,player.onGround(),player.input.jumping,own.y>.05,!towing&&!f.grab()&&!player.getAbilities().flying);
   if(t!=null)t.voluntary=jumping;
   boolean active=directional||player.input.jumping||jumping||player.getAbilities().flying&&player.input.shiftKeyDown;
-  if(intentTick!=player.tickCount){intentTick=player.tickCount;net.neoforged.neoforge.network.PacketDistributor.sendToServer(new TetherIntent(link.other(player.getUUID()),link.started(),active,player.yBodyRot));}
+  sendIntent(player,link,active);
   if(t==null)return safety(player,own);var state=body(f,player.getUUID());
   if(active&&!f.grab()&&!towing)return safety(player,nativeSteering(player,own,t,f,jumping&&!directional));
   if(!state.controlled())return safety(player,own);
@@ -157,15 +173,16 @@ public final class PairClient {
    t.passiveFall=sampled.dy();
    if(!towing)step=new Vec3(step.x,Math.max(-.65*motion,Math.min(.65*motion,error.y)),step.z);
   }
-  if(settled){double fall=-.08*motion;if(TIMELINE){boolean supported=player.onGround()||!player.level().noCollision(player,player.getBoundingBox().move(0,-.04*motion,0).deflate(.001));if(supported)t.passiveFall=0;t.passiveFall=Math.max(-3.92*motion,(t.passiveFall-.08*motion)*.98);fall=t.passiveFall;}step=new Vec3(step.x,fall,step.z);}
+  if(settled){double fall=-.08*motion;if(TIMELINE){if(TerrainFollower.supported(player))t.passiveFall=0;t.passiveFall=Math.max(-3.92*motion,(t.passiveFall-.08*motion)*.98);fall=t.passiveFall;}step=new Vec3(step.x,fall,step.z);}
   player.setDeltaMovement(Vec3.ZERO);if(state.flying())player.resetFallDistance();
-  return towing?step.scale(1/motion):safety(player,step.scale(1/motion));
+  return step.scale(1/motion);
  }
  private static Vec3 safety(LocalPlayer p,Vec3 own){
   var link=HandClient.LINKS.get(p.getUUID());if(link==null)return own;var t=tracks.get(link.first());if(t==null||t.frames.isEmpty()||System.nanoTime()-t.received>2_000_000_000L)return own;
   var mc=Minecraft.getInstance();var partner=mc.level.getPlayerByUUID(link.other(p.getUUID()));if(partner==null)return own;
   double size=HandTether.scale(p,partner),motion=Math.max(.001,ScaleSupport.motionScale(p));if(!Double.isFinite(size)||size<=0)return own;
   var f=t.frames.peekLast();var ownBody=body(f,p.getUUID());var otherBody=body(f,partner.getUUID());
+  if(partner.isPassenger())return own;
   double age=Math.max(0,Math.min(8,localTime()+clockOffset-f.tick()));
   var predictedSelf=position(ownBody).add(pace(t,p.getUUID()).multiply(1,0,1).scale(age));
   var predictedOther=position(otherBody).add(pace(t,partner.getUUID()).multiply(1,0,1).scale(age));
@@ -173,11 +190,18 @@ public final class PairClient {
   boolean fresh=System.nanoTime()-t.received<500_000_000L;
   if(fresh){var offset=p.position().subtract(predictedSelf).multiply(1,0,1);double cap=gap>1.3*size?.2*size:2*size;t.alignment=offset.length()>cap?offset.normalize().scale(cap):offset;}
   var anchor=predictedOther.add(t.alignment);
-  var world=own.scale(motion);var result=HandTether.vector(PairReach.move(HandTether.vector(p.position()),HandTether.vector(anchor),HandTether.vector(world),1.25*size,1.8*size,true));
+  double slack=TerrainFollower.reachSlack(p.getY(),p.onGround(),otherBody.y(),otherBody.grounded());
+  var world=own.scale(motion);var result=HandTether.vector(PairReach.move(HandTether.vector(p.position()),HandTether.vector(anchor),HandTether.vector(world),1.25*size+slack,1.8*size+slack,true));
   return result.scale(1/motion);
  }
  public static void tick(){
   var mc=Minecraft.getInstance();if(mc.player==null||mc.level==null){clear();return;}long now=System.nanoTime();
+  var local=mc.player;var link=HandClient.LINKS.get(local.getUUID());
+  if(link!=null&&HandInHand.MOVEMENT_TETHER.get()&&nativePair(local)){
+   var input=local.input;
+   sendIntent(local,link,Math.abs(input.forwardImpulse)+Math.abs(input.leftImpulse)>.01
+    ||input.up||input.down||input.left||input.right||input.jumping);
+  }
   if(!HandClient.LINKS.isEmpty()&&now-lastProbe>500_000_000L){lastProbe=now;net.neoforged.neoforge.network.PacketDistributor.sendToServer(new ClockPayload(now,-1));}
   for(var t:tracks.values()){
    if(t.frames.isEmpty()||now-t.received>500_000_000L)continue;
@@ -199,6 +223,11 @@ public final class PairClient {
     if(mc.level.noCollision(entity,entity.getBoundingBox().move(d)))entity.setPos(target);entity.setOnGround(sampled.grounded());
    }
   }
+ }
+ private static void sendIntent(LocalPlayer player,HandClient.Link link,boolean active){
+  if(intentTick==player.tickCount)return;
+  intentTick=player.tickCount;
+  net.neoforged.neoforge.network.PacketDistributor.sendToServer(new TetherIntent(link.other(player.getUUID()),link.started(),active,player.yBodyRot));
  }
  public static void facing(Player player){
   var t=track(player.getUUID());if(t==null||nativePair(player))return;var f=t.frames.peekLast();if(!body(f,player.getUUID()).controlled())return;

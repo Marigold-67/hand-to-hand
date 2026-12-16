@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class PassiveCameraMixin {
  @Shadow public abstract Vec3 getPosition();
  @Shadow protected abstract void setPosition(Vec3 position);
- @Unique private final CameraDamping handinhandEye=new CameraDamping();
+ @Unique private final CameraDamping handinhandEye=new CameraDamping(.085);
  @Unique private final CameraDamping handinhandEyeX=new CameraDamping(.035),handinhandEyeZ=new CameraDamping(.035);
  @Unique private long handinhandTime,handinhandSession=Long.MIN_VALUE;
  @Unique private Object handinhandLevel;
@@ -24,7 +24,7 @@ public abstract class PassiveCameraMixin {
   }
   var link=HandClient.LINKS.get(p.getUUID());if(link==null)return;
   var original=getPosition();long now=System.nanoTime();double dt=handinhandTime==0?0:(now-handinhandTime)/1e9;
-  double scale=ScaleSupport.modelScale(p,partial)/.9375,limit=.24*scale;
+  double scale=ScaleSupport.modelScale(p,partial)/.9375,limit=.34*scale;
   if(!Double.isFinite(scale)||scale<=0){handinhandEye.clear();handinhandEyeX.clear();handinhandEyeZ.clear();handinhandTime=0;return;}
   boolean reset=handinhandTime==0||handinhandLevel!=level||handinhandSession!=link.started();
   double feet=p.getPosition(partial).y;

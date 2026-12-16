@@ -4,7 +4,7 @@ license="GPL-3.0-only"
 issueTrackerURL="https://github.com/Marigold-67/hand-to-hand/issues"
 [[mods]]
 modId="handinhand"
-version="0.2.0-beta.1"
+version="0.2.0-beta.2"
 displayName="Hand in Hand"
 displayURL="https://github.com/Marigold-67/hand-to-hand"
 authors="marigold-67"

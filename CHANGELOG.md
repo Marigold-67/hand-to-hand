@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0-beta.2
+
+- Give linked players room to climb full blocks and land at different heights. Passive partners follow collision-checked routes through stairs, slabs, and downhill ledges, including when the side-by-side position is still on the upper ledge. First-person camera smoothing reduces the jolt from short height changes.
+- Fix a server-tick crash when a campfire or another damage source releases a pair during tether movement.
+- Tow a passive partner on foot, in a boat, or in a minecart. Minecarts follow their rails and boat pilots match the pace a linked cart can sustain. Both seats in a shared boat keep their usual controls.
+- Let a wingless passenger catch up before applying the separation check on Elytra takeoff. This also covers a rocket boost at the start of flight.
+
+Install this build on both the server and clients for the updated towing and movement behavior. The network protocol remains version 12.
+
 ## 0.2.0-beta.1
 
 Changes since public beta 0.1.0-beta.1 include swimming, supported boats and minecarts, paired Elytra flight, and towing a wingless passenger. The ground follower handles narrower terrain and stepped descents. The shared contact point is raised and moved forward, with pose-space transforms for swimming and gliding. Optional roleplay grabs and ordinary chat-based consent remain separate.

@@ -11,7 +11,7 @@ Hand in Hand lets two Minecraft players hold hands and move together. Send a req
 | Java | 21 |
 | Required dependency | Player Animation Library 1.1.6 for Minecraft 1.21.1, NeoForge |
 
-Install the same Hand in Hand release and PAL on the server and each client. Remove the older Hand in Hand JAR and restart. Version 0.2.0-beta.1 uses protocol 12. Public beta 0.1.0-beta.1 used protocol 10, so update the server and clients together.
+Install the same Hand in Hand release and PAL on the server and each client. Remove the older Hand in Hand JAR and restart. Version 0.2.0-beta.2 uses protocol 12. Public beta 0.1.0-beta.1 used protocol 10, so update the server and clients together.
 
 [Player Animation Library for NeoForge 1.21.1](https://www.curseforge.com/minecraft/mc-mods/player-animation-library/files/8674792)
 
@@ -30,7 +30,7 @@ Either player can release. Ordinary requests require the recipient's acceptance.
 ## Movement and flight
 
 - **On foot.** Either player can lead. You can steer, look around, sprint, sneak, and jump. A passive partner follows beside you and can use your route through narrow terrain. Stairs, slabs, uphill steps, and two- or three-block drops were exercised in the test course.
-- **Swimming and vehicles.** Players keep Minecraft's own controls while swimming or riding. The grip can stay active in a shared boat, in nearby minecarts on parallel tracks, and between a nearby boat rider and swimmer. Sustained separation releases the link. Look at a nearby player or use the request command to start a hold.
+- **Swimming and vehicles.** A player can tow a passive partner on foot, in a boat, or in a minecart. Boats keep their collision and minecarts follow their tracks. Both seats in a shared boat keep their usual controls. Sustained separation releases the grip when the routes diverge. Look at a nearby player or use the request command to start a hold.
 - **Elytra.** Two equipped pilots steer independently. A pilot can also tow a wingless partner after ordinary consent or with an authorized G grab. Link before takeoff. The pilot can steer, use fireworks, and land with the passenger. The passenger retains camera control. Midair release restores regular falling. Towing uses the server's movement and flight settings.
 
 ## Optional roleplay grabbing
@@ -53,7 +53,7 @@ Enabling grabs also enables movement following. The default OP rule requires per
 
 PAL is the required external dependency. Pehkui and animation or model mods are optional. The shared hand pose is visible in third person to the pair and nearby players. Fast movement, extreme scale differences, and network delay can briefly leave a visible gap. Some resource packs and animation layers can alter how the pose looks. The first-person hand model uses the normal game rendering. Unsupported seats, incompatible poses, and sustained movement apart can end the grip.
 
-See [the testing report](docs/testing-0.2.0-beta.1.md) for the exact loader versions, installed mod profiles, and runtime checks.
+See [the beta.2 release and verification notes](docs/release-0.2.0-beta.2.md) and [the beta.1 testing report](docs/testing-0.2.0-beta.1.md) for the scope of runtime verification.
 
 ## Build and license
 
